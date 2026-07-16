@@ -1,0 +1,213 @@
+import pygame
+import random
+import math
+
+pygame.init()
+WIDTH, HEIGHT = 900, 600
+FPS = 60
+screen = pygame.display.set_mode((WIDTH, HEIGHT))
+pygame.display.set_caption("BB - سولو PUBG")
+clock = pygame.time.Clock()
+
+GREEN = (34, 139, 34)
+WHITE = (255, 255, 255)
+RED = (255, 0, 0)
+BLUE = (0, 0, 255)
+BLACK = (0, 0, 0)
+YELLOW = (255, 255, 0)
+GRAY = (100, 100, 100)
+
+class Player(pygame.Rect):
+    def __init__(self):
+        super().__init__(WIDTH//2, HEIGHT//2, 35, 35)
+        self.speed = 4
+        self.health = 100
+        self.running = False
+        self.kills = 0
+
+    def move(self, dx, dy):
+        speed = self.speed * 1.8 if self.running else self.speed
+        self.x += dx * speed
+        self.y += dy * speed
+        self.x = max(0, min(self.x, WIDTH - self.width))
+        self.y = max(0, min(self.y, HEIGHT - self.height))
+
+class Bullet:
+    def __init__(self, x, y, target_x, target_y):
+        self.x = x
+        self.y = y
+        angle = math.atan2(target_y - y, target_x - x)
+        self.dx = math.cos(angle) * 12
+        self.dy = math.sin(angle) * 12
+
+    def move(self):
+        self.x += self.dx
+        self.y += self.dy
+
+    def draw(self):
+        pygame.draw.circle(screen, YELLOW, (int(self.x), int(self.y)), 6)
+
+class Bot(pygame.Rect):
+    def __init__(self):
+        super().__init__(random.randint(50, WIDTH-50), random.randint(50, HEIGHT-50), 30, 30)
+        self.speed = 1.8
+        self.shoot_cooldown = 0
+
+    def move_towards(self, player):
+        if self.x < player.x: self.x += self.speed
+        if self.x > player.x: self.x -= self.speed
+        if self.y < player.y: self.y += self.speed
+        if self.y > player.y: self.y -= self.speed
+
+    def shoot(self, player, bullets):
+        if self.shoot_cooldown <= 0:
+            dist = math.hypot(player.x - self.x, player.y - self.y)
+            if dist < 400: # يطخ بس اذا قريب
+                bullets.append(Bullet(self.centerx, self.centery, player.centerx, player.centery))
+                self.shoot_cooldown = 60
+        self.shoot_cooldown -= 1
+
+class Button:
+    def __init__(self, x, y, w, h, color, text=""):
+        self.rect = pygame.Rect(x, y, w, h)
+        self.color = color
+        self.text = text
+
+    def draw(self):
+        pygame.draw.rect(screen, self.color, self.rect, border_radius=15)
+        if self.text:
+            font = pygame.font.SysFont(None, 26)
+            txt = font.render(self.text, True, WHITE)
+            screen.blit(txt, (self.rect.centerx - txt.get_width()//2, self.rect.centery - txt.get_height()//2))
+
+    def is_pressed(self, pos):
+        return self.rect.collidepoint(pos)
+
+player = Player()
+bullets = []
+enemy_bullets = []
+bots = [Bot() for _ in range(10)] # 10 بوتات
+safe_zone = pygame.Rect(100, 100, WIDTH-200, HEIGHT-200)
+zone_timer = 0
+
+joystick_base = Button(90, HEIGHT-130, 110, 110, GRAY)
+joystick_knob = Button(115, HEIGHT-155, 60, 60, BLACK)
+fire_btn = Button(WIDTH-130, HEIGHT-130, 90, 90, RED, "FIRE")
+run_btn = Button(WIDTH-240, HEIGHT-130, 90, 90, BLUE, "RUN")
+
+joystick_active = False
+joystick_pos = [0, 0]
+game_over = False
+win = False
+
+running = True
+while running:
+    screen.fill(GREEN)
+    mouse_pos = pygame.mouse.get_pos()
+
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            running = False
+        if event.type == pygame.MOUSEBUTTONDOWN and not game_over:
+            if joystick_base.is_pressed(mouse_pos):
+                joystick_active = True
+            if fire_btn.is_pressed(mouse_pos):
+                bullets.append(Bullet(player.centerx, player.centery, mouse_pos[0], mouse_pos[1]))
+            if run_btn.is_pressed(mouse_pos):
+                player.running = True
+        if event.type == pygame.MOUSEBUTTONUP:
+            player.running = False
+            joystick_active = False
+            joystick_pos = [0, 0]
+
+    if not game_over:
+        if joystick_active:
+            dx = mouse_pos[0] - joystick_base.rect.centerx
+            dy = mouse_pos[1] - joystick_base.rect.centery
+            dist = math.hypot(dx, dy)
+            if dist > 55:
+                dx, dy = dx/dist*55, dy/dist*55
+            joystick_knob.rect.center = (joystick_base.rect.centerx + dx, joystick_base.rect.centery + dy)
+            joystick_pos = [dx/55, dy/55]
+        else:
+            joystick_knob.rect.center = joystick_base.rect.center
+
+        player.move(joystick_pos[0], joystick_pos[1])
+
+        # الزون بتضيق
+        zone_timer += 1
+        if zone_timer % 500 == 0 and safe_zone.width > 100:
+            safe_zone.inflate_ip(-20, -20)
+
+        if not safe_zone.colliderect(player):
+            player.health -= 0.3
+
+        pygame.draw.rect(screen, BLUE, safe_zone, 5)
+
+        # حركة البوتات والطخ
+        for bot in bots[:]:
+            bot.move_towards(player)
+            bot.shoot(player, enemy_bullets)
+            pygame.draw.rect(screen, RED, bot)
+            if bot.colliderect(player):
+                player.health -= 0.8
+
+        # رصاصك
+        for bullet in bullets[:]:
+            bullet.move()
+            bullet.draw()
+            for bot in bots[:]:
+                if bot.collidepoint(bullet.x, bullet.y):
+                    bots.remove(bot)
+                    bullets.remove(bullet)
+                    player.kills += 1
+                    break
+            if not screen.get_rect().collidepoint(bullet.x, bullet.y):
+                if bullet in bullets: bullets.remove(bullet)
+
+        # رصاص البوتات
+        for b in enemy_bullets[:]:
+            b.move()
+            pygame.draw.circle(screen, BLACK, (int(b.x), int(b.y)), 5)
+            if player.collidepoint(b.x, b.y):
+                player.health -= 10
+                enemy_bullets.remove(b)
+            if not screen.get_rect().collidepoint(b.x, b.y):
+                if b in enemy_bullets: enemy_bullets.remove(b)
+
+        # شاشة النهاية
+        if player.health <= 0:
+            game_over = True
+            win = False
+        if len(bots) == 0:
+            game_over = True
+            win = True
+
+    # الرسم
+    pygame.draw.rect(screen, WHITE, player)
+    joystick_base.draw()
+    joystick_knob.draw()
+    fire_btn.draw()
+    run_btn.draw()
+
+    font = pygame.font.SysFont(None, 32)
+    screen.blit(font.render(f"HP: {int(player.health)}", True, BLACK), (10, 10))
+    screen.blit(font.render(f"الاعداء: {len(bots)}", True, BLACK), (10, 45))
+    screen.blit(font.render(f"القتل: {player.kills}", True, BLACK), (10, 80))
+
+    if game_over:
+        overlay = pygame.Surface((WIDTH, HEIGHT))
+        overlay.set_alpha(150)
+        overlay.fill(BLACK)
+        screen.blit(overlay, (0,0))
+        big_font = pygame.font.SysFont(None, 70)
+        if win:
+            txt = big_font.render("WINNER WINNER CHICKEN DINNER", True, YELLOW)
+        else:
+            txt = big_font.render("GAME OVER", True, RED)
+        screen.blit(txt, (WIDTH//2 - txt.get_width()//2, HEIGHT//2 - 50))
+
+    pygame.display.flip()
+    clock.tick(FPS)
+
+pygame.quit()
